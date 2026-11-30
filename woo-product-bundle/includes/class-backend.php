@@ -1910,14 +1910,6 @@ if ( ! class_exists( 'WPCleverWoosb_Backend' ) ) {
 
                 if ( $bundle && $bundle->is_type( 'woosb' ) && ! $bundle->is_fixed_price() ) {
                     WPCleverWoosb()->recalculate_bundle_price( $bundle );
-
-                    // Refresh the product lookup table which has been written before the prices were synced
-                    try {
-                        $data_store = WC_Data_Store::load( 'product' );
-                        $data_store->update_lookup_table( $post_id, 'wc_product_meta_lookup' );
-                    } catch ( Throwable $e ) {
-                        // Lookup table will be refreshed by WooCommerce on the next product update
-                    }
                 }
             }
         }

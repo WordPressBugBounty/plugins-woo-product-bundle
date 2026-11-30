@@ -68,7 +68,7 @@ if ( ! class_exists( 'WPCleverWoosb' ) && class_exists( 'WC_Product' ) ) {
 
             // Add to cart
             add_filter( 'woocommerce_add_to_cart_sold_individually_found_in_cart', [ $this, 'found_in_cart' ], 10, 2 );
-            add_filter( 'woocommerce_add_to_cart_validation', [ $this, 'add_to_cart_validation' ], 10, 3 );
+            add_filter( 'woocommerce_add_to_cart_validation', [ $this, 'add_to_cart_validation' ], 10, 6 );
             add_filter( 'woocommerce_add_cart_item_data', [ $this, 'add_cart_item_data' ], 10, 2 );
             add_action( 'woocommerce_add_to_cart', [ $this, 'add_to_cart' ], 10, 6 );
             add_filter( 'woocommerce_get_cart_item_from_session', [ $this, 'get_cart_item_from_session' ], 10, 2 );
@@ -369,9 +369,120 @@ if ( ! class_exists( 'WPCleverWoosb' ) && class_exists( 'WC_Product' ) ) {
             return $found_in_cart;
         }
 
-        function add_to_cart_validation( $passed, $product_id, $qty ) {
+        /**
+         * Check whether the bundled items still match the current configuration of the bundle.
+         * Used for bundles restored from the cart session (e.g. persistent cart) and for "Order again".
+         *
+         * - Required (non-optional) items must be present with the same quantity.
+         * - Every submitted item must exist in the current configuration (a removed product makes the bundle outdated).
+         * - Optional items must keep their quantity within the current min/max.
+         *
+         * @param WC_Product_Woosb|false $bundle The bundle with its current configuration.
+         * @param string|array $ids The bundled items saved in the cart or in the old order.
+         *
+         * @return bool
+         */
+        function is_bundle_composition_valid( $bundle, $ids ) {
+            if ( ! $bundle || ! is_a( $bundle, 'WC_Product_Woosb' ) ) {
+                return true;
+            }
+
+            $map = static function ( $id ) {
+                // translated products (WPML) are compared by their ID in the current language
+                return (int) apply_filters( 'wpml_object_id', (int) $id, get_post_type( (int) $id ) ?: 'product', true );
+            };
+
+            // current configuration, always rebuilt from the saved meta
+            $current_bundle = clone $bundle;
+            $current_bundle->build_items();
+            $current = array_filter( (array) $current_bundle->get_items(), static function ( $item ) {
+                return ! empty( $item['id'] );
+            } );
+
+            // items saved in the cart or in the old order
+            $submitted_bundle = clone $bundle;
+            $submitted_bundle->build_items( $ids );
+            $submitted = array_filter( (array) $submitted_bundle->get_items(), static function ( $item ) {
+                return ! empty( $item['id'] );
+            } );
+
+            $valid = ! empty( $submitted );
+            $used  = [];
+
+            if ( $valid ) {
+                foreach ( $submitted as $key => $item ) {
+                    $_id      = $map( $item['id'] );
+                    $_product = wc_get_product( $item['id'] );
+                    $_parent  = ( $_product && $_product->is_type( 'variation' ) ) ? $map( $_product->get_parent_id() ) : 0;
+                    $match    = null;
+
+                    // prefer the item with the same key, then any unused item with the same product
+                    $candidates = isset( $current[ $key ] ) ? array_merge( [ $key ], array_keys( $current ) ) : array_keys( $current );
+
+                    foreach ( $candidates as $current_key ) {
+                        if ( isset( $used[ $current_key ] ) ) {
+                            continue;
+                        }
+
+                        $current_id = $map( $current[ $current_key ]['id'] );
+
+                        if ( $current_id === $_id || ( $_parent && $current_id === $_parent ) ) {
+                            $match = $current_key;
+                            break;
+                        }
+                    }
+
+                    if ( $match === null ) {
+                        $valid = false;
+                        break;
+                    }
+
+                    $used[ $match ] = true;
+                    $_qty           = (float) $item['qty'];
+
+                    if ( ! empty( $current[ $match ]['optional'] ) ) {
+                        $_min = ! empty( $current[ $match ]['min'] ) ? (float) $current[ $match ]['min'] : 0;
+                        $_max = ! empty( $current[ $match ]['max'] ) ? (float) $current[ $match ]['max'] : 10000;
+
+                        if ( $_qty < $_min || $_qty > $_max ) {
+                            $valid = false;
+                            break;
+                        }
+                    } elseif ( abs( $_qty - (float) $current[ $match ]['qty'] ) > 0.000001 ) {
+                        $valid = false;
+                        break;
+                    }
+                }
+            }
+
+            if ( $valid ) {
+                // all required items must be present
+                foreach ( $current as $current_key => $item ) {
+                    if ( empty( $item['optional'] ) && ! isset( $used[ $current_key ] ) ) {
+                        $valid = false;
+                        break;
+                    }
+                }
+            }
+
+            return (bool) apply_filters( 'woosb_is_bundle_composition_valid', $valid, $bundle, $ids );
+        }
+
+        function add_to_cart_validation( $passed, $product_id, $qty, $variation_id = 0, $variations = [], $cart_item_data = [] ) {
+            if ( ! apply_filters( 'woosb_add_to_cart_validation', true ) ) {
+                return $passed;
+            }
+
             // Never trust the "order_again" request parameter, it can be sent by anyone. Only skip when WooCommerce is really re-adding an old order.
-            if ( ! apply_filters( 'woosb_add_to_cart_validation', true ) || $this->is_order_again ) {
+            if ( $this->is_order_again ) {
+                // the old order may contain an outdated composition, make sure it still matches the current bundle
+                if ( ! empty( $cart_item_data['woosb_ids'] ) && ( $order_again_product = wc_get_product( $product_id ) ) && is_a( $order_again_product, 'WC_Product_Woosb' ) && ! $this->is_bundle_composition_valid( $order_again_product, $cart_item_data['woosb_ids'] ) ) {
+                    /* translators: bundle name */
+                    wc_add_notice( sprintf( esc_html__( '"%s" cannot be ordered again because the bundle has been changed.', 'woo-product-bundle' ), esc_html( $order_again_product->get_name() ) ), 'error' );
+
+                    return false;
+                }
+
                 return $passed;
             }
 
@@ -1773,6 +1884,25 @@ if ( ! class_exists( 'WPCleverWoosb' ) && class_exists( 'WC_Product' ) ) {
         }
 
         function cart_loaded_from_session( $cart ) {
+            // remove bundles whose composition has been changed since they were added (e.g. restored persistent cart)
+            if ( apply_filters( 'woosb_validate_bundles_from_session', true ) ) {
+                foreach ( $cart->cart_contents as $cart_item_key => $cart_item ) {
+                    if ( empty( $cart_item['woosb_ids'] ) || ! $this->helper->is_bundle_parent( $cart_item ) ) {
+                        continue;
+                    }
+
+                    $bundle = wc_get_product( $cart_item['product_id'] );
+
+                    if ( $bundle && is_a( $bundle, 'WC_Product_Woosb' ) && ! $this->is_bundle_composition_valid( $bundle, $cart_item['woosb_ids'] ) ) {
+                        // the bundled products are removed together with the bundle (see cart_item_removed)
+                        WC()->cart->remove_cart_item( $cart_item_key );
+
+                        /* translators: bundle name */
+                        wc_add_notice( sprintf( esc_html__( '"%s" has been removed from your cart because the bundle has since been modified.', 'woo-product-bundle' ), esc_html( $bundle->get_name() ) ), 'notice' );
+                    }
+                }
+            }
+
             foreach ( $cart->cart_contents as $cart_item_key => $cart_item ) {
                 // remove orphaned products
                 if ( $this->helper->is_bundle_child( $cart_item ) ) {
@@ -2007,6 +2137,9 @@ if ( ! class_exists( 'WPCleverWoosb' ) && class_exists( 'WC_Product' ) ) {
 
             // Clear the WooCommerce product cache so the updated meta is reflected immediately
             wc_delete_product_transients( $bundle_id );
+
+            // Keep the lookup table in sync, WooCommerce sorts/filters products by price (e.g. category page) using this table
+            $this->helper->refresh_lookup_table( $bundle_id );
 
             do_action( 'woosb_after_update_bundle_price', $bundle_id, $regular_price, $sale_price, $price );
         }

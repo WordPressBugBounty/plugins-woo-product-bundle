@@ -245,6 +245,57 @@ if ( ! class_exists( 'WPCleverWoosb_Helper' ) ) {
 			}
 		}
 
+		/**
+		 * Refresh the WooCommerce product meta lookup table of a product.
+		 *
+		 * WooCommerce sorts and filters products by price using this table (min_price/max_price), so it must be refreshed
+		 * every time the stored price (_price) is changed directly via update_post_meta().
+		 *
+		 * @param int $product_id Product ID.
+		 */
+		public static function refresh_lookup_table( $product_id ) {
+			global $wpdb;
+
+			$product_id = absint( $product_id );
+
+			if ( ! $product_id ) {
+				return;
+			}
+
+			try {
+				$data_store = WC_Data_Store::load( 'product' );
+
+				// public API of WooCommerce 10.8+
+				if ( method_exists( $data_store->get_current_class_name(), 'refresh_product_lookup_table' ) ) {
+					$data_store->refresh_product_lookup_table( $product_id );
+
+					return;
+				}
+			} catch ( Throwable $e ) {
+				// fall back to update the price columns directly
+			}
+
+			if ( empty( $wpdb->wc_product_meta_lookup ) ) {
+				return;
+			}
+
+			$price_meta = (array) get_post_meta( $product_id, '_price', false );
+			$price      = wc_format_decimal( get_post_meta( $product_id, '_price', true ) );
+			$sale_price = wc_format_decimal( get_post_meta( $product_id, '_sale_price', true ) );
+
+			$wpdb->update( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+				$wpdb->wc_product_meta_lookup,
+				[
+					'min_price' => empty( $price_meta ) ? null : reset( $price_meta ),
+					'max_price' => empty( $price_meta ) ? null : end( $price_meta ),
+					'onsale'    => ( $sale_price && $price === $sale_price ) ? 1 : 0,
+				],
+				[ 'product_id' => $product_id ]
+			);
+
+			wp_cache_delete( 'lookup_table', 'object_' . $product_id );
+		}
+
 		public static function set_price( $product, $price = 0 ) {
 			$product->set_regular_price( $price );
 			$product->set_sale_price( $price );
