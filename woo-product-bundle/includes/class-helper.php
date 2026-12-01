@@ -932,6 +932,150 @@ if ( ! class_exists( 'WPCleverWoosb_Helper' ) ) {
 			return implode( ' ', $attrs_arr );
 		}
 
+		/**
+		 * Get the bundle_id (see get_bundle_id) saved in an order item.
+		 *
+		 * @param WC_Order_Item $order_item Order item.
+		 *
+		 * @return string
+		 */
+		public static function get_order_item_bundle_id( $order_item ): string {
+			if ( ! is_a( $order_item, 'WC_Order_Item' ) ) {
+				return '';
+			}
+
+			$bundle = $order_item->get_meta( '_woosb_bundle' );
+
+			return is_array( $bundle ) ? self::get_bundle_id( [ 'woosb_bundle' => $bundle ] ) : '';
+		}
+
+		/**
+		 * Get the name of a bundle to display next to its bundled products.
+		 * When the bundle has been deleted from the catalogue, use the name saved in the order items.
+		 *
+		 * @param int|string $bundle_id Bundle product ID.
+		 * @param mixed $item Cart item (array) or order item (WC_Order_Item).
+		 *
+		 * @return string
+		 */
+		public static function get_bundle_name( $bundle_id, $item = null ) {
+			$name = get_the_title( $bundle_id );
+
+			if ( $name !== '' ) {
+				return $name;
+			}
+
+			if ( is_a( $item, 'WC_Order_Item_Product' ) && ( $order = $item->get_order() ) ) {
+				// trace back the bundle from the order items (keys without the underscore are used by old versions)
+				$candidates = [];
+				$found_self = false;
+				$bundle_key = self::get_order_item_bundle_id( $item );
+				$child_ids  = array_filter( [ (int) $item->get_variation_id(), (int) $item->get_product_id() ] );
+
+				foreach ( $order->get_items() as $_item_id => $_item ) {
+					if ( (int) $_item_id === (int) $item->get_id() ) {
+						$found_self = true;
+					}
+
+					if ( ! is_a( $_item, 'WC_Order_Item_Product' ) ) {
+						continue;
+					}
+
+					$_ids = $_item->get_meta( '_woosb_ids' ) ?: $_item->get_meta( 'woosb_ids' );
+
+					if ( empty( $_ids ) ) {
+						continue;
+					}
+
+					// 1. the bundle_id saved in both the bundle and its bundled products, this is the most accurate way
+					// (the same bundle product can be in the order more than once with different bundled products)
+					if ( $bundle_key !== '' && self::get_order_item_bundle_id( $_item ) === $bundle_key ) {
+						return (string) $_item->get_name();
+					}
+
+					$_contains = false;
+
+					foreach ( (array) self::get_bundled( $_ids ) as $_bundled ) {
+						if ( in_array( (int) ( $_bundled['id'] ?? 0 ), $child_ids, true ) ) {
+							$_contains = true;
+							break;
+						}
+					}
+
+					$candidates[] = [
+						'item'      => $_item,
+						'same_id'   => (int) $_item->get_product_id() === (int) $bundle_id,
+						'contains'  => $_contains,
+						'preceding' => ! $found_self,
+					];
+				}
+
+				// older orders without bundle_id: prefer the same bundle product which contains this bundled product,
+				// then the bundle which contains it, then the same bundle product, then the nearest bundle before it
+				$rules = [
+					static function ( $c ) {
+						return $c['same_id'] && $c['contains'];
+					},
+					static function ( $c ) {
+						return $c['contains'];
+					},
+					static function ( $c ) {
+						return $c['same_id'];
+					},
+					static function ( $c ) {
+						return $c['preceding'];
+					},
+				];
+
+				foreach ( $rules as $rule ) {
+					$matched = array_values( array_filter( $candidates, $rule ) );
+
+					if ( ! empty( $matched ) ) {
+						// the nearest one before this bundled product when there are several, otherwise the first one
+						$before = array_values( array_filter( $matched, static function ( $c ) {
+							return $c['preceding'];
+						} ) );
+						$chosen = ! empty( $before ) ? end( $before ) : $matched[0];
+
+						return (string) $chosen['item']->get_name();
+					}
+				}
+			}
+
+			return '';
+		}
+
+		/**
+		 * Get the name of a bundled product to display in an order.
+		 * When the product has been deleted from the catalogue, use the name saved in the order items.
+		 *
+		 * @param int|string $product_id Bundled product (or variation) ID.
+		 * @param WC_Order_Item $order_item The bundle order item.
+		 *
+		 * @return string
+		 */
+		public static function get_order_bundled_item_name( $product_id, $order_item ) {
+			$name = get_the_title( $product_id );
+
+			if ( $name !== '' ) {
+				return $name;
+			}
+
+			if ( is_a( $order_item, 'WC_Order_Item' ) && ( $order = $order_item->get_order() ) ) {
+				foreach ( $order->get_items() as $_item ) {
+					if ( ! is_a( $_item, 'WC_Order_Item_Product' ) || ! ( $_item->get_meta( '_woosb_parent_id' ) || $_item->get_meta( 'woosb_parent_id' ) ) ) {
+						continue;
+					}
+
+					if ( (int) $_item->get_variation_id() === (int) $product_id || (int) $_item->get_product_id() === (int) $product_id ) {
+						return (string) $_item->get_name();
+					}
+				}
+			}
+
+			return '#' . $product_id;
+		}
+
 		public static function get_bundled( $ids, $product = null ) {
 			if ( empty( $ids ) ) {
 				return apply_filters( 'woosb_get_bundled', [], $product );

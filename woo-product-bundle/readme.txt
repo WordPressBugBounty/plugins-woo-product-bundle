@@ -3,7 +3,7 @@ Contributors: wpclever
 Donate link: https://wpclever.net
 Tags: woocommerce, wpc, bundle, bundles, kits
 Tested up to: 7.1
-Stable tag: 8.8.1
+Stable tag: 8.8.2
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -63,6 +63,10 @@ Please try other plugins from us:
 5. Almost done! Click Save and see the result
 
 == Changelog ==
+
+= 8.8.2 =
+* Fixed: Fatal error on order details and emails when the bundle product has been deleted from the catalogue
+* Fixed: The bundle name was missing on bundled products of historical orders when the bundle product has been deleted
 
 = 8.8.1 =
 * Fixed: Bundles restored from the cart session (e.g. persistent cart) or re-added via "Order again" are now validated against the current bundle configuration, outdated bundles are removed with a notice

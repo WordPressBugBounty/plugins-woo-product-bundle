@@ -2122,9 +2122,11 @@ if ( ! class_exists( 'WPCleverWoosb_Backend' ) ) {
 
         function before_order_itemmeta( $order_item_id, $order_item ) {
             // admin orders
-            if ( ( $ids = $order_item->get_meta( '_woosb_ids' ) ) && ( $parent = $order_item->get_product() ) ) {
-                $parent_id = $parent->get_id();
-                $items     = $this->helper->get_bundled( $ids, $parent );
+            if ( is_a( $order_item, 'WC_Order_Item_Product' ) && ( $ids = $order_item->get_meta( '_woosb_ids' ) ) ) {
+                // the bundle may have been deleted from the catalogue, so use the product ID saved in the order item
+                $parent    = $order_item->get_product();
+                $parent_id = $order_item->get_product_id();
+                $items     = $this->helper->get_bundled( $ids, $parent ?: $parent_id );
                 $items_str = [];
 
                 if ( is_array( $items ) && ! empty( $items ) ) {
@@ -2134,7 +2136,7 @@ if ( ! class_exists( 'WPCleverWoosb_Backend' ) ) {
                                 continue;
                             }
 
-                            $items_str[] = apply_filters( 'woosb_admin_order_bundled_product_name', '<li>' . esc_html( $item['qty'] ) . ' × ' . esc_html( get_the_title( $item['id'] ) ) . '</li>', $item );
+                            $items_str[] = apply_filters( 'woosb_admin_order_bundled_product_name', '<li>' . esc_html( $item['qty'] ) . ' × ' . esc_html( $this->helper->get_order_bundled_item_name( $item['id'], $order_item ) ) . '</li>', $item );
                         }
                     }
                 }
@@ -2145,7 +2147,7 @@ if ( ! class_exists( 'WPCleverWoosb_Backend' ) ) {
             }
 
             if ( $parent_id = $order_item->get_meta( '_woosb_parent_id' ) ) {
-                echo apply_filters( 'woosb_before_admin_order_itemmeta_bundled', '<div class="woosb-itemmeta-bundled woosb-admin-itemmeta-bundled">' . /* translators: %s is the parent bundle name */ sprintf( $this->helper->localization( 'bundled_in_s', esc_html__( 'Bundled in: %s', 'woo-product-bundle' ) ), esc_html( get_the_title( $parent_id ) ) ) . '</div>', $order_item_id, $order_item );
+                echo apply_filters( 'woosb_before_admin_order_itemmeta_bundled', '<div class="woosb-itemmeta-bundled woosb-admin-itemmeta-bundled">' . /* translators: %s is the parent bundle name */ sprintf( $this->helper->localization( 'bundled_in_s', esc_html__( 'Bundled in: %s', 'woo-product-bundle' ) ), esc_html( $this->helper->get_bundle_name( $parent_id, $order_item ) ) ) . '</div>', $order_item_id, $order_item );
             }
         }
 

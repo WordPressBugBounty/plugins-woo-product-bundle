@@ -2,14 +2,14 @@
 # This file is distributed under the GPLv2 or later.
 msgid ""
 msgstr ""
-"Project-Id-Version: WPC Product Bundles for WooCommerce 8.8.1\n"
+"Project-Id-Version: WPC Product Bundles for WooCommerce 8.8.2\n"
 "Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/woo-product-bundle\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-11-30T08:41:44+00:00\n"
+"POT-Creation-Date: 2026-12-01T04:13:25+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: woo-product-bundle\n"
@@ -50,7 +50,7 @@ msgstr ""
 
 #: includes/class-backend.php:111
 #: includes/class-backend.php:159
-#: includes/class-backend.php:2405
+#: includes/class-backend.php:2407
 msgid "Settings"
 msgstr ""
 
@@ -78,7 +78,7 @@ msgid "Bundle a few products, offer them at a discount, and watch the sales go u
 msgstr ""
 
 #: includes/class-backend.php:171
-#: includes/class-backend.php:2406
+#: includes/class-backend.php:2408
 msgid "Premium Version"
 msgstr ""
 
@@ -138,7 +138,7 @@ msgstr ""
 #. translators: dynamic price
 #: includes/class-backend.php:263
 #: includes/class-backend.php:265
-#: includes/class-woosb.php:1686
+#: includes/class-woosb.php:1690
 #, php-format
 msgid "before %s after"
 msgstr ""
@@ -168,9 +168,9 @@ msgstr ""
 #: includes/class-backend.php:291
 #: includes/class-backend.php:967
 #: includes/class-backend.php:973
-#: includes/class-woosb.php:1383
-#: includes/class-woosb.php:1401
-#: includes/class-woosb.php:1534
+#: includes/class-woosb.php:1386
+#: includes/class-woosb.php:1404
+#: includes/class-woosb.php:1538
 msgid "Bundled products"
 msgstr ""
 
@@ -308,12 +308,12 @@ msgstr ""
 #: includes/class-backend.php:788
 #: includes/class-backend.php:801
 #: includes/class-backend.php:1635
-#: includes/class-backend.php:2262
-#: includes/class-backend.php:2275
-#: includes/class-backend.php:2290
-#: includes/class-backend.php:2305
-#: includes/class-backend.php:2319
-#: includes/class-backend.php:2359
+#: includes/class-backend.php:2264
+#: includes/class-backend.php:2277
+#: includes/class-backend.php:2292
+#: includes/class-backend.php:2307
+#: includes/class-backend.php:2321
+#: includes/class-backend.php:2361
 msgid "Yes"
 msgstr ""
 
@@ -337,12 +337,12 @@ msgstr ""
 #: includes/class-backend.php:791
 #: includes/class-backend.php:804
 #: includes/class-backend.php:1638
-#: includes/class-backend.php:2265
-#: includes/class-backend.php:2278
-#: includes/class-backend.php:2293
-#: includes/class-backend.php:2308
-#: includes/class-backend.php:2322
-#: includes/class-backend.php:2362
+#: includes/class-backend.php:2267
+#: includes/class-backend.php:2280
+#: includes/class-backend.php:2295
+#: includes/class-backend.php:2310
+#: includes/class-backend.php:2324
+#: includes/class-backend.php:2364
 msgid "No"
 msgstr ""
 
@@ -425,7 +425,7 @@ msgstr ""
 #: includes/class-backend.php:545
 #: includes/class-backend.php:957
 #: includes/class-backend.php:962
-#: includes/class-woosb.php:1542
+#: includes/class-woosb.php:1546
 msgid "Bundles"
 msgstr ""
 
@@ -621,8 +621,8 @@ msgstr ""
 
 #: includes/class-backend.php:835
 #: includes/class-backend.php:840
-#: includes/class-woosb.php:1757
-#: includes/class-woosb.php:1793
+#: includes/class-woosb.php:1761
+#: includes/class-woosb.php:1797
 msgid "From"
 msgstr ""
 
@@ -722,8 +722,8 @@ msgstr ""
 #. translators: %s is the product list
 #: includes/class-backend.php:979
 #: includes/class-backend.php:987
-#: includes/class-backend.php:2144
-#: includes/class-woosb.php:1471
+#: includes/class-backend.php:2146
+#: includes/class-woosb.php:1475
 #, php-format
 msgid "Bundled products: %s"
 msgstr ""
@@ -731,7 +731,7 @@ msgstr ""
 #. translators: %s is the parent bundle name
 #: includes/class-backend.php:993
 #: includes/class-backend.php:1001
-#: includes/class-backend.php:2148
+#: includes/class-backend.php:2150
 #, php-format
 msgid "Bundled in: %s"
 msgstr ""
@@ -739,14 +739,14 @@ msgstr ""
 #: includes/class-backend.php:1006
 #: includes/class-backend.php:1012
 #: includes/class-blocks.php:70
-#: includes/class-woosb.php:303
+#: includes/class-woosb.php:306
 msgid "Edit"
 msgstr ""
 
 #: includes/class-backend.php:1017
 #: includes/class-backend.php:1023
-#: includes/class-backend.php:2525
-#: includes/class-woosb.php:1601
+#: includes/class-backend.php:2527
+#: includes/class-woosb.php:1605
 msgid "Update"
 msgstr ""
 
@@ -1049,113 +1049,113 @@ msgid "Custom quantity"
 msgstr ""
 
 #. translators: bundle name
-#: includes/class-backend.php:2162
+#: includes/class-backend.php:2164
 #, php-format
 msgid "Bundle (%s)"
 msgstr ""
 
-#: includes/class-backend.php:2178
+#: includes/class-backend.php:2180
 msgid "Create a Smart bundle"
 msgstr ""
 
 #. translators: count
-#: includes/class-backend.php:2196
+#: includes/class-backend.php:2198
 #, php-format
 msgid "Added %s product(s) to this bundle."
 msgstr ""
 
-#: includes/class-backend.php:2249
+#: includes/class-backend.php:2251
 msgid "Search limit"
 msgstr ""
 
-#: includes/class-backend.php:2258
+#: includes/class-backend.php:2260
 msgid "Search by SKU"
 msgstr ""
 
-#: includes/class-backend.php:2271
+#: includes/class-backend.php:2273
 msgid "Search by ID"
 msgstr ""
 
-#: includes/class-backend.php:2282
+#: includes/class-backend.php:2284
 msgid "Search by ID when entering the numeric only."
 msgstr ""
 
-#: includes/class-backend.php:2286
+#: includes/class-backend.php:2288
 msgid "Search exact"
 msgstr ""
 
-#: includes/class-backend.php:2297
+#: includes/class-backend.php:2299
 msgid "Match whole product title or content?"
 msgstr ""
 
-#: includes/class-backend.php:2301
+#: includes/class-backend.php:2303
 msgid "Search sentence"
 msgstr ""
 
-#: includes/class-backend.php:2311
+#: includes/class-backend.php:2313
 msgid "Do a phrase search?"
 msgstr ""
 
-#: includes/class-backend.php:2315
+#: includes/class-backend.php:2317
 msgid "Accept same products"
 msgstr ""
 
-#: includes/class-backend.php:2326
+#: includes/class-backend.php:2328
 msgid "If yes, a product can be added many times."
 msgstr ""
 
-#: includes/class-backend.php:2330
+#: includes/class-backend.php:2332
 msgid "Product types"
 msgstr ""
 
-#: includes/class-backend.php:2335
+#: includes/class-backend.php:2337
 msgid "All"
 msgstr ""
 
-#: includes/class-backend.php:2341
+#: includes/class-backend.php:2343
 msgid " → Variation"
 msgstr ""
 
-#: includes/class-backend.php:2355
+#: includes/class-backend.php:2357
 msgid "Show image"
 msgstr ""
 
-#: includes/class-backend.php:2422
+#: includes/class-backend.php:2424
 msgid "Docs"
 msgstr ""
 
-#: includes/class-backend.php:2423
+#: includes/class-backend.php:2425
 msgid "Community support"
 msgstr ""
 
-#: includes/class-backend.php:2438
+#: includes/class-backend.php:2440
 msgid "Bundle(s) out of stock"
 msgstr ""
 
 #. translators: product name
-#: includes/class-backend.php:2443
-#: includes/class-backend.php:2446
+#: includes/class-backend.php:2445
+#: includes/class-backend.php:2448
 #, php-format
 msgid "%s is out of stock."
 msgstr ""
 
-#: includes/class-backend.php:2464
+#: includes/class-backend.php:2466
 msgid "Bundle(s) low in stock"
 msgstr ""
 
 #. translators: bundle name
-#: includes/class-backend.php:2469
+#: includes/class-backend.php:2471
 #, php-format
 msgid "%s is low in stock."
 msgstr ""
 
 #. translators: product name
-#: includes/class-backend.php:2472
+#: includes/class-backend.php:2474
 #, php-format
 msgid "%1$s is low in stock. There are %2$d left."
 msgstr ""
 
-#: includes/class-backend.php:2526
+#: includes/class-backend.php:2528
 msgid "* All selected products will be replaced after pressing Update!"
 msgstr ""
 
@@ -1208,61 +1208,61 @@ msgid "After bundles"
 msgstr ""
 
 #. translators: bundle name
-#: includes/class-woosb.php:481
+#: includes/class-woosb.php:484
 #, php-format
 msgid "\"%s\" cannot be ordered again because the bundle has been changed."
 msgstr ""
 
-#: includes/class-woosb.php:539
+#: includes/class-woosb.php:542
 msgid "One of the bundled products is unavailable."
 msgstr ""
 
-#: includes/class-woosb.php:540
-#: includes/class-woosb.php:561
-#: includes/class-woosb.php:579
-#: includes/class-woosb.php:585
-#: includes/class-woosb.php:595
-#: includes/class-woosb.php:603
-#: includes/class-woosb.php:611
-#: includes/class-woosb.php:630
-#: includes/class-woosb.php:642
-#: includes/class-woosb.php:648
-#: includes/class-woosb.php:654
-#: includes/class-woosb.php:669
-#: includes/class-woosb.php:677
-#: includes/class-woosb.php:694
-#: includes/class-woosb.php:700
-#: includes/class-woosb.php:706
-#: includes/class-woosb.php:933
+#: includes/class-woosb.php:543
+#: includes/class-woosb.php:564
+#: includes/class-woosb.php:582
+#: includes/class-woosb.php:588
+#: includes/class-woosb.php:598
+#: includes/class-woosb.php:606
+#: includes/class-woosb.php:614
+#: includes/class-woosb.php:633
+#: includes/class-woosb.php:645
+#: includes/class-woosb.php:651
+#: includes/class-woosb.php:657
+#: includes/class-woosb.php:672
+#: includes/class-woosb.php:680
+#: includes/class-woosb.php:697
+#: includes/class-woosb.php:703
+#: includes/class-woosb.php:709
+#: includes/class-woosb.php:936
 msgid "You cannot add this bundle to the cart."
 msgstr ""
 
 #. translators: product name
-#: includes/class-woosb.php:594
+#: includes/class-woosb.php:597
 #, php-format
 msgid "\"%s\" is un-purchasable."
 msgstr ""
 
 #. translators: product name
-#: includes/class-woosb.php:602
+#: includes/class-woosb.php:605
 #, php-format
 msgid "You cannot add another \"%s\" to the cart."
 msgstr ""
 
 #. translators: product name
-#: includes/class-woosb.php:610
+#: includes/class-woosb.php:613
 #, php-format
 msgid "\"%s\" is protected and cannot be purchased."
 msgstr ""
 
 #. translators: product name
-#: includes/class-woosb.php:629
+#: includes/class-woosb.php:632
 #, php-format
 msgid "\"%s\" has not enough stock."
 msgstr ""
 
 #. translators: bundle name
-#: includes/class-woosb.php:1901
+#: includes/class-woosb.php:1905
 #, php-format
 msgid "\"%s\" has been removed from your cart because the bundle has since been modified."
 msgstr ""

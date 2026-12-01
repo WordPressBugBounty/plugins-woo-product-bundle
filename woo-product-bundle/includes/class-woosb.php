@@ -267,16 +267,19 @@ if ( ! class_exists( 'WPCleverWoosb' ) && class_exists( 'WC_Product' ) ) {
 
             $show_bundle_name = $this->helper->get_setting( 'hide_bundle_name', 'no' ) === 'no';
             $parent_id        = apply_filters( 'woosb_item_id', $item['woosb_parent_id'] );
+            // the bundle may have been deleted (e.g. in a historical order), then use the name saved in the order
+            $parent_name = $this->helper->get_bundle_name( $parent_id, $item );
+            $parent_link = ! empty( get_permalink( $parent_id ) ) && get_post_status( $parent_id ) !== false;
 
             if ( ( str_contains( $name, '</a>' ) ) && ( $this->helper->get_setting( 'bundled_link', 'yes' ) !== 'no' ) ) {
                 if ( $show_bundle_name ) {
-                    $_name = '<a href="' . esc_url( get_permalink( $parent_id ) ) . '">' . esc_html( get_the_title( $parent_id ) ) . '</a>' . apply_filters( 'woosb_name_separator', ' &rarr; ' ) . apply_filters( 'woosb_item_product_name', $name, $item );
+                    $_name = ( $parent_link ? '<a href="' . esc_url( get_permalink( $parent_id ) ) . '">' . esc_html( $parent_name ) . '</a>' : esc_html( $parent_name ) ) . apply_filters( 'woosb_name_separator', ' &rarr; ' ) . apply_filters( 'woosb_item_product_name', $name, $item );
                 } else {
                     $_name = apply_filters( 'woosb_item_product_name', $name, $item );
                 }
             } else {
                 if ( $show_bundle_name ) {
-                    $_name = esc_html( get_the_title( $parent_id ) ) . apply_filters( 'woosb_name_separator', ' &rarr; ' ) . wp_strip_all_tags( apply_filters( 'woosb_item_product_name', $name, $item ) );
+                    $_name = esc_html( $parent_name ) . apply_filters( 'woosb_name_separator', ' &rarr; ' ) . wp_strip_all_tags( apply_filters( 'woosb_item_product_name', $name, $item ) );
                 } else {
                     $_name = wp_strip_all_tags( apply_filters( 'woosb_item_product_name', $name, $item ) );
                 }
@@ -1429,10 +1432,11 @@ if ( ! class_exists( 'WPCleverWoosb' ) && class_exists( 'WC_Product' ) ) {
         }
 
         function order_item_meta_start( $order_item_id, $order_item ) {
-            if ( $ids = $order_item->get_meta( '_woosb_ids' ) ) {
+            if ( is_a( $order_item, 'WC_Order_Item_Product' ) && ( $ids = $order_item->get_meta( '_woosb_ids' ) ) ) {
+                // the bundle may have been deleted from the catalogue, so use the product ID saved in the order item
                 $parent    = $order_item->get_product();
-                $parent_id = $parent->get_id();
-                $items     = self::get_bundled( $ids, $parent );
+                $parent_id = $order_item->get_product_id();
+                $items     = self::get_bundled( $ids, $parent ?: $parent_id );
 
                 if ( $this->helper->get_setting( 'hide_bundled_order', 'no' ) === 'yes_list' ) {
                     $items_str = [];
@@ -1444,7 +1448,7 @@ if ( ! class_exists( 'WPCleverWoosb' ) && class_exists( 'WC_Product' ) ) {
                                     continue;
                                 }
 
-                                $items_str[] = apply_filters( 'woosb_order_bundled_product_name', '<li>' . esc_html( $item['qty'] ) . ' × ' . esc_html( get_the_title( $item['id'] ) ) . '</li>', $item );
+                                $items_str[] = apply_filters( 'woosb_order_bundled_product_name', '<li>' . esc_html( $item['qty'] ) . ' × ' . esc_html( $this->helper->get_order_bundled_item_name( $item['id'], $order_item ) ) . '</li>', $item );
                             }
                         }
                     }
@@ -1460,7 +1464,7 @@ if ( ! class_exists( 'WPCleverWoosb' ) && class_exists( 'WC_Product' ) ) {
                                     continue;
                                 }
 
-                                $items_str[] = apply_filters( 'woosb_order_bundled_product_name', esc_html( $item['qty'] ) . ' × ' . esc_html( get_the_title( $item['id'] ) ), $item );
+                                $items_str[] = apply_filters( 'woosb_order_bundled_product_name', esc_html( $item['qty'] ) . ' × ' . esc_html( $this->helper->get_order_bundled_item_name( $item['id'], $order_item ) ), $item );
                             }
                         }
                     }
