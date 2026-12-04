@@ -590,7 +590,7 @@ if ( ! class_exists( 'WPCleverWoosb_Backend' ) ) {
                                                     </option>
                                                 </select> </label>
                                             <span
-                                                    class="description"><?php esc_html_e( 'Choose products you want to exclude from coupons.', 'woo-product-bundle' ); ?></span>
+                                                    class="description"><?php esc_html_e( 'Choose what you want to exclude from coupons. "Exclude bundles": coupons that target a bundle (its product or category) are not applied. "Exclude bundled products": no discount is given on the bundled products. By default, a coupon that targets a bundle is applied on its bundled products.', 'woo-product-bundle' ); ?></span>
                                         </td>
                                     </tr>
                                     <tr class="show_if_section_none">

@@ -7,6 +7,9 @@ if ( ! class_exists( 'WPCleverWoosb' ) && class_exists( 'WC_Product' ) ) {
         protected static $instance = null;
         protected $helper = null;
 
+        // Carts (by object ID) whose totals are being processed by before_calculate_totals()
+        protected $calculating_carts = [];
+
         // True only while WooCommerce is re-adding the items of a previous order ("Order again")
         protected $is_order_again = false;
 
@@ -142,6 +145,7 @@ if ( ! class_exists( 'WPCleverWoosb' ) && class_exists( 'WC_Product' ) ) {
 
             // Coupons
             add_filter( 'woocommerce_coupon_is_valid_for_product', [ $this, 'coupon_is_valid_for_product' ], 10, 4 );
+            add_filter( 'woocommerce_coupon_get_discount_amount', [ $this, 'coupon_get_discount_amount' ], 20, 5 );
 
             // Update stock status
             add_action( 'woocommerce_product_set_stock_status', [ $this, 'update_stock_status' ], 10, 3 );
@@ -804,6 +808,11 @@ if ( ! class_exists( 'WPCleverWoosb' ) && class_exists( 'WC_Product' ) ) {
                 return;
             }
 
+            // the bundle may have been removed from the cart (e.g. by another process while calculating the totals)
+            if ( ! isset( WC()->cart->cart_contents[ $cart_item_key ]['data'] ) ) {
+                return;
+            }
+
             $items = $this->helper->minify_items( $items );
 
             $fixed_price           = WC()->cart->cart_contents[ $cart_item_key ]['data']->is_fixed_price();
@@ -839,6 +848,11 @@ if ( ! class_exists( 'WPCleverWoosb' ) && class_exists( 'WC_Product' ) ) {
                 $added_count = 0;
 
                 foreach ( $items as $item ) {
+                    if ( ! isset( WC()->cart->cart_contents[ $cart_item_key ] ) ) {
+                        // the bundle has been removed from the cart, stop adding its bundled products
+                        break;
+                    }
+
                     $_id           = $item['id'];
                     $_qty          = $item['qty'];
                     $_variation    = $item['attrs'];
@@ -921,9 +935,11 @@ if ( ! class_exists( 'WPCleverWoosb' ) && class_exists( 'WC_Product' ) ) {
                             // break out of the loop
                             break;
                         }
-                    } elseif ( ! isset( WC()->cart->cart_contents[ $cart_item_key ]['woosb_keys'] ) || ! in_array( $_key, WC()->cart->cart_contents[ $cart_item_key ]['woosb_keys'], true ) ) {
-                        // save the current key
-                        WC()->cart->cart_contents[ $_key ]['woosb_key'] = $_key;
+                    } elseif ( isset( WC()->cart->cart_contents[ $cart_item_key ] ) && ( ! isset( WC()->cart->cart_contents[ $cart_item_key ]['woosb_keys'] ) || ! in_array( $_key, WC()->cart->cart_contents[ $cart_item_key ]['woosb_keys'], true ) ) ) {
+                        // save the current key (only for the existing cart rows, otherwise partial rows without product data are created)
+                        if ( isset( WC()->cart->cart_contents[ $_key ] ) ) {
+                            WC()->cart->cart_contents[ $_key ]['woosb_key'] = $_key;
+                        }
 
                         // add keys for parent
                         WC()->cart->cart_contents[ $cart_item_key ]['woosb_keys'][] = $_key;
@@ -993,6 +1009,24 @@ if ( ! class_exists( 'WPCleverWoosb' ) && class_exists( 'WC_Product' ) ) {
         }
 
         function before_calculate_totals( $cart_object ) {
+            // This callback can remove cart items, and their removal can calculate the totals again (e.g. other plugins or the theme),
+            // which would run this callback again before the first pass is finished. Never run it twice at the same time on the same cart.
+            $cart_id = is_object( $cart_object ) ? spl_object_id( $cart_object ) : 0;
+
+            if ( ! empty( $this->calculating_carts[ $cart_id ] ) ) {
+                return;
+            }
+
+            $this->calculating_carts[ $cart_id ] = true;
+
+            try {
+                $this->calculate_bundles_totals( $cart_object );
+            } finally {
+                unset( $this->calculating_carts[ $cart_id ] );
+            }
+        }
+
+        function calculate_bundles_totals( $cart_object ) {
             if ( ! defined( 'DOING_AJAX' ) && is_admin() ) {
                 // This is necessary for WC 3.0+
                 return;
@@ -1039,6 +1073,7 @@ if ( ! class_exists( 'WPCleverWoosb' ) && class_exists( 'WC_Product' ) ) {
 
             // Process child items and validate against parent
             $bundle_children_map = [];
+            $orphan_keys         = [];
 
             foreach ( $children as $child_key => $child_data ) {
                 $child_item = $child_data['item'];
@@ -1055,13 +1090,17 @@ if ( ! class_exists( 'WPCleverWoosb' ) && class_exists( 'WC_Product' ) ) {
                     $parent_key = array_search( $child_item['woosb_parent_key'], $new_keys ) ?: ( isset( $cart_contents[ $child_item['woosb_parent_key'] ] ) ? $child_item['woosb_parent_key'] : null );
                 }
 
-                // Remove orphaned child items
-                if ( apply_filters( 'woosb_remove_orphaned_bundled_products', true ) ) {
+                // Orphaned child items, they are removed when this pass is finished
+                if ( apply_filters( 'woosb_remove_orphaned_bundled_products', true, $cart_object ) ) {
                     if ( ! $parent_key || ! isset( $cart_contents[ $parent_key ] ) ) {
                         unset( $cart_contents[ $child_key ] );
-                        if ( isset( WC()->cart->cart_contents[ $child_key ] ) ) {
-                            WC()->cart->remove_cart_item( $child_key );
+
+                        // Only the main cart is cleaned up. Other carts (e.g. the recurring carts of WooCommerce Subscriptions)
+                        // contain just a part of the items, so a missing parent doesn't mean the child is orphaned.
+                        if ( $cart_object === WC()->cart ) {
+                            $orphan_keys[] = $child_key;
                         }
+
                         continue;
                     }
                 }
@@ -1073,8 +1112,11 @@ if ( ! class_exists( 'WPCleverWoosb' ) && class_exists( 'WC_Product' ) ) {
                 // Synchronize child quantity with parent quantity
                 if ( ! empty( $child_item['woosb_qty'] ) && isset( $cart_contents[ $parent_key ]['quantity'] ) ) {
                     $target_qty                                         = $child_item['woosb_qty'] * $cart_contents[ $parent_key ]['quantity'];
-                    $cart_contents[ $child_key ]['quantity']            = $target_qty;
-                    WC()->cart->cart_contents[ $child_key ]['quantity'] = $target_qty;
+                    $cart_contents[ $child_key ]['quantity'] = $target_qty;
+
+                    if ( isset( WC()->cart->cart_contents[ $child_key ] ) ) {
+                        WC()->cart->cart_contents[ $child_key ]['quantity'] = $target_qty;
+                    }
                 }
 
                 // Map child under parent
@@ -1246,10 +1288,17 @@ if ( ! class_exists( 'WPCleverWoosb' ) && class_exists( 'WC_Product' ) ) {
 
                     $bundles_display_price = apply_filters( 'woosb_bundles_display_price', $bundles_display_price, $parent_item );
 
-                    if ( $parent_item['quantity'] > 0 ) {
+                    if ( $parent_item['quantity'] > 0 && isset( WC()->cart->cart_contents[ $parent_key ] ) ) {
                         // Store bundles total for display
                         WC()->cart->cart_contents[ $parent_key ]['woosb_price'] = $this->helper->round_price( $bundles_display_price );
                     }
+                }
+            }
+
+            // Remove the orphaned child items now that the pass is finished (the removal can calculate the totals again)
+            foreach ( $orphan_keys as $orphan_key ) {
+                if ( isset( WC()->cart->cart_contents[ $orphan_key ] ) ) {
+                    WC()->cart->remove_cart_item( $orphan_key );
                 }
             }
         }
@@ -1958,6 +2007,59 @@ if ( ! class_exists( 'WPCleverWoosb' ) && class_exists( 'WC_Product' ) ) {
             }
         }
 
+        /**
+         * A "fixed product" coupon gives its amount to every cart line. As the bundle is made of several bundled products,
+         * the amount is applied once per bundle (never more than the price of the bundle) and split between its
+         * bundled products by price, so it works like a coupon applied directly on the bundle.
+         */
+        function coupon_get_discount_amount( $discount, $discounting_amount, $cart_item, $single, $coupon ) {
+            if ( $single || ! is_array( $cart_item ) || empty( $cart_item['woosb_parent_id'] ) || ! is_a( $coupon, 'WC_Coupon' ) || ! $coupon->is_type( 'fixed_product' ) || ! WC()->cart ) {
+                return $discount;
+            }
+
+            if ( ! apply_filters( 'woosb_coupon_fixed_product_per_bundle', true, $coupon, $cart_item ) ) {
+                return $discount;
+            }
+
+            // bundled products or bundles are excluded from coupons
+            if ( in_array( $this->helper->get_setting( 'coupon_restrictions', 'no' ), [ 'both', 'bundles', 'bundled' ], true ) ) {
+                return $discount;
+            }
+
+            $contents   = WC()->cart->get_cart();
+            $bundle_id  = $this->helper->get_bundle_id( $cart_item );
+            $parent_key = $bundle_id ? $this->helper->get_bundle_parent_key( $contents, $bundle_id ) : null;
+            $bundle     = $parent_key ? wc_get_product( $cart_item['woosb_parent_id'] ) : null;
+
+            // only when the coupon applies to the bundle itself (not when it targets just one of the bundled products)
+            if ( ! $bundle || ! $coupon->is_valid_for_product( $bundle, [ 'woosb_ids' => true ] ) ) {
+                return $discount;
+            }
+
+            // price of every bundled product of this bundle (line price, same as WooCommerce uses)
+            $amounts = [];
+
+            foreach ( $this->helper->get_bundle_cart_keys( $contents, $bundle_id, 'child' ) as $child_key ) {
+                if ( isset( $contents[ $child_key ]['data'] ) ) {
+                    $amounts[ $child_key ] = (float) $contents[ $child_key ]['data']->get_price() * (float) $contents[ $child_key ]['quantity'];
+                }
+            }
+
+            $bundle_total = array_sum( $amounts );
+            $item_key     = $cart_item['key'] ?? '';
+
+            if ( $bundle_total <= 0 || ! isset( $amounts[ $item_key ] ) ) {
+                return $discount;
+            }
+
+            // the coupon amount is applied once per bundle, but never more than the price of the bundle
+            $bundle_qty     = max( 1, (float) $contents[ $parent_key ]['quantity'] );
+            $total_discount = min( (float) $coupon->get_amount() * $bundle_qty, $bundle_total );
+            $allocations    = WPCleverWoosb_Helper::allocate_discount_proportionally( $total_discount, $amounts, wc_get_price_decimals() );
+
+            return (float) ( $allocations[ $item_key ] ?? 0 );
+        }
+
         function coupon_is_valid_for_product( $valid, $product, $coupon, $cart_item ) {
             if ( ( $this->helper->get_setting( 'coupon_restrictions', 'no' ) === 'both' ) && ( isset( $cart_item['woosb_parent_id'] ) || isset( $cart_item['woosb_ids'] ) ) ) {
                 // exclude both bundles and bundled products
@@ -1974,11 +2076,30 @@ if ( ! class_exists( 'WPCleverWoosb' ) && class_exists( 'WC_Product' ) ) {
                 return false;
             }
 
-            /*
-            if ( isset( $cart_item['woosb_parent_id'] ) && ( $parent = wc_get_product( $cart_item['woosb_parent_id'] ) ) ) {
-                return $coupon->is_valid_for_product( $parent );
+            // The price of the bundle is the sum of its bundled products (the bundle itself is 0 in the cart), so a coupon
+            // that targets the bundle (product / category restrictions) has to be applied on the bundled products.
+            if ( isset( $cart_item['woosb_parent_id'] ) && is_a( $coupon, 'WC_Coupon' ) && $coupon->is_type( [ 'percent', 'fixed_product' ] ) && apply_filters( 'woosb_coupon_inherit_from_bundle', true, $coupon, $cart_item ) ) {
+                $bundle = wc_get_product( $cart_item['woosb_parent_id'] );
+
+                if ( $bundle ) {
+                    // the bundle is excluded from the coupon, so are its bundled products
+                    if ( in_array( (int) $bundle->get_id(), array_map( 'intval', (array) $coupon->get_excluded_product_ids() ), true ) ) {
+                        return false;
+                    }
+
+                    if ( array_intersect( array_map( 'intval', $bundle->get_category_ids() ), array_map( 'intval', (array) $coupon->get_excluded_product_categories() ) ) ) {
+                        return false;
+                    }
+
+                    if ( $coupon->get_exclude_sale_items() && $bundle->is_on_sale() ) {
+                        return false;
+                    }
+
+                    // valid for the bundle (e.g. the coupon is restricted to it) or valid for the bundled product itself
+                    // ('woosb_ids' makes the bundle be handled as a bundle by the coupon restrictions setting)
+                    return $valid || $coupon->is_valid_for_product( $bundle, [ 'woosb_ids' => true ] );
+                }
             }
-            */
 
             return $valid;
         }

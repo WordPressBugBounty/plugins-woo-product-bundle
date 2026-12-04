@@ -3,7 +3,7 @@ Contributors: wpclever
 Donate link: https://wpclever.net
 Tags: woocommerce, wpc, bundle, bundles, kits
 Tested up to: 7.1
-Stable tag: 8.8.2
+Stable tag: 8.8.3
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -63,6 +63,12 @@ Please try other plugins from us:
 5. Almost done! Click Save and see the result
 
 == Changelog ==
+
+= 8.8.3 =
+* Added: Coupons that target a bundle (product or category) are now applied on its bundled products; a fixed product coupon is applied once per bundle and split between the bundled products
+* Fixed: Fatal error when adding a bundle that contains a subscription product to the cart (WooCommerce Subscriptions recurring carts)
+* Fixed: PHP memory exhausted when the cart totals are recalculated while the orphaned bundled products are being removed
+* Updated: Clearer description of the "Coupon restrictions" setting
 
 = 8.8.2 =
 * Fixed: Fatal error on order details and emails when the bundle product has been deleted from the catalogue
