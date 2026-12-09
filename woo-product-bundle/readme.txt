@@ -2,8 +2,8 @@
 Contributors: wpclever
 Donate link: https://wpclever.net
 Tags: woocommerce, wpc, bundle, bundles, kits
-Tested up to: 7.1
-Stable tag: 8.8.3
+Tested up to: 7.2
+Stable tag: 8.8.4
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -63,6 +63,9 @@ Please try other plugins from us:
 5. Almost done! Click Save and see the result
 
 == Changelog ==
+
+= 8.8.4 =
+* Fixed: Security issue - tightened variation attribute key sanitization in clean_ids_attrs() (fully rawurldecodes keys, disallows "%" in attribute names, rejects invalid/non-variation attributes) and ensured order/cart item variation meta keys are HTML-escaped, preventing stored XSS via woosb_ids.
 
 = 8.8.3 =
 * Added: Coupons that target a bundle (product or category) are now applied on its bundled products; a fixed product coupon is applied once per bundle and split between the bundled products

@@ -849,6 +849,7 @@ if ( ! class_exists( 'WC_Product_Woosb' ) && class_exists( 'WC_Product' ) ) {
 
 					$item['id']  = apply_filters( 'woosb_item_id', $item['id'] );
 					$item['sku'] = apply_filters( 'woosb_item_sku', $item['sku'] );
+					$item['attrs'] = $this->helper->clean_ids_attrs( $item['attrs'], (int) $item['id'] );
 
 					$items[ $key ] = $item;
 				}
@@ -899,12 +900,13 @@ if ( ! class_exists( 'WC_Product_Woosb' ) && class_exists( 'WC_Product' ) ) {
 							: 1;
 
 						// Build item array
+						$item_id       = apply_filters( 'woosb_item_id', $id );
 						$items[ $key ] = [
-							'id'    => apply_filters( 'woosb_item_id', $id ),
+							'id'    => $item_id,
 							'sku'   => apply_filters( 'woosb_item_sku', $sku ),
 							'qty'   => $qty,
-							'attrs' => isset( $data[3] )
-								? (array) json_decode( rawurldecode( $data[3] ) )
+							'attrs' => ! empty( $data[3] )
+								? $this->helper->clean_ids_attrs( json_decode( rawurldecode( $data[3] ), true ), (int) $item_id )
 								: []
 						];
 					}

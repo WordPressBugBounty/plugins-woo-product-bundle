@@ -115,6 +115,9 @@ if ( ! class_exists( 'WPCleverWoosb' ) && class_exists( 'WC_Product' ) ) {
             add_action( 'woocommerce_checkout_create_order_line_item', [ $this, 'create_order_line_item' ], 10, 3 );
             add_filter( 'woocommerce_order_item_name', [ $this, 'cart_item_name' ], 10, 2 );
             add_filter( 'woocommerce_order_formatted_line_subtotal', [ $this, 'formatted_line_subtotal' ], 10, 2 );
+            add_filter( 'woocommerce_order_item_display_meta_key', [ $this, 'escape_order_item_display_meta_key' ], 999, 3 );
+            add_filter( 'woocommerce_order_item_get_formatted_meta_data', [ $this, 'escape_order_item_formatted_meta_data' ], 999, 2 );
+            add_filter( 'woocommerce_get_item_data', [ $this, 'escape_cart_item_data_keys' ], 999, 2 );
 
             if ( $this->helper->get_setting( 'hide_bundled_order', 'no' ) === 'yes_text' || $this->helper->get_setting( 'hide_bundled_order', 'no' ) === 'yes_list' ) {
                 // Hide bundled products, just show the main product on order details (order confirmation or emails)
@@ -720,6 +723,10 @@ if ( ! class_exists( 'WPCleverWoosb' ) && class_exists( 'WC_Product' ) ) {
         }
 
         function add_cart_item_data( $cart_item_data, $product_id ) {
+            if ( ! empty( $cart_item_data['woosb_ids'] ) ) {
+                $cart_item_data['woosb_ids'] = $this->helper->clean_ids( $cart_item_data['woosb_ids'] );
+            }
+
             if ( empty( $cart_item_data['woosb_ids'] ) && ( $_product = wc_get_product( $product_id ) ) && $_product->is_type( 'woosb' ) && ( $ids = $_product->get_ids_str() ) ) {
                 // get woosb_ids in custom data array
                 $custom_request = apply_filters( 'woosb_custom_request_data', 'data' );
@@ -855,7 +862,7 @@ if ( ! class_exists( 'WPCleverWoosb' ) && class_exists( 'WC_Product' ) ) {
 
                     $_id           = $item['id'];
                     $_qty          = $item['qty'];
-                    $_variation    = $item['attrs'];
+                    $_variation    = [];
                     $_variation_id = 0;
 
                     $_product = wc_get_product( $item['id'] );
@@ -873,9 +880,10 @@ if ( ! class_exists( 'WPCleverWoosb' ) && class_exists( 'WC_Product' ) ) {
                         // ensure we don't add a variation to the cart directly by variation ID
                         $_variation_id = $_id;
                         $_id           = $_product->get_parent_id();
+                        $_variation    = $this->helper->sanitize_variation_attributes( $item['attrs'] ?? [], $_product );
 
                         if ( empty( $_variation ) ) {
-                            $_variation = $_product->get_variation_attributes();
+                            $_variation = $this->helper->sanitize_variation_attributes( $_product->get_variation_attributes(), $_product );
                         }
                     }
 
@@ -964,7 +972,7 @@ if ( ! class_exists( 'WPCleverWoosb' ) && class_exists( 'WC_Product' ) ) {
             }
 
             if ( ! empty( $session_values['woosb_ids'] ) ) {
-                $cart_item['woosb_ids'] = $session_values['woosb_ids'];
+                $cart_item['woosb_ids'] = $this->helper->clean_ids( $session_values['woosb_ids'] );
             }
 
             if ( ! empty( $session_values['woosb_group_key'] ) ) {
@@ -1525,6 +1533,59 @@ if ( ! class_exists( 'WPCleverWoosb' ) && class_exists( 'WC_Product' ) ) {
             }
         }
 
+        /**
+         * Ensure WooCommerce order item variation/meta display keys are always HTML-escaped regardless of key shape.
+         */
+        function escape_order_item_display_meta_key( $display_key, $meta = null, $order_item = null ) {
+            if ( is_scalar( $display_key ) ) {
+                return esc_html( (string) $display_key );
+            }
+
+            return $display_key;
+        }
+
+        /**
+         * Ensure formatted order item meta display keys remain HTML-escaped even if modified by later callbacks.
+         */
+        function escape_order_item_formatted_meta_data( $formatted_meta, $order_item = null ) {
+            if ( ! is_array( $formatted_meta ) ) {
+                return $formatted_meta;
+            }
+
+            foreach ( $formatted_meta as $meta_id => $meta ) {
+                if ( is_object( $meta ) && isset( $meta->display_key ) && is_scalar( $meta->display_key ) ) {
+                    $formatted_meta[ $meta_id ]->display_key = esc_html( (string) $meta->display_key );
+                }
+            }
+
+            return $formatted_meta;
+        }
+
+        /**
+         * Ensure cart item variation meta keys are HTML-escaped before template rendering.
+         */
+        function escape_cart_item_data_keys( $item_data, $cart_item = null ) {
+            if ( ! is_array( $item_data ) ) {
+                return $item_data;
+            }
+
+            foreach ( $item_data as $idx => $data ) {
+                if ( ! is_array( $data ) ) {
+                    continue;
+                }
+
+                if ( isset( $data['key'] ) && is_scalar( $data['key'] ) ) {
+                    $item_data[ $idx ]['key'] = esc_html( (string) $data['key'] );
+                }
+
+                if ( isset( $data['name'] ) && is_scalar( $data['name'] ) ) {
+                    $item_data[ $idx ]['name'] = esc_html( (string) $data['name'] );
+                }
+            }
+
+            return $item_data;
+        }
+
         function formatted_line_subtotal( $subtotal, $order_item ) {
             if ( isset( $order_item['_woosb_ids'], $order_item['_woosb_price'] ) ) {
                 return apply_filters( 'woosb_order_item_subtotal', wc_price( $order_item['_woosb_price'] * $order_item['quantity'] ), $subtotal, $order_item );
@@ -1925,7 +1986,7 @@ if ( ! class_exists( 'WPCleverWoosb' ) && class_exists( 'WC_Product' ) ) {
 
             if ( $ids = $item->get_meta( '_woosb_ids' ) ) {
                 $data['woosb_order_again'] = 'yes';
-                $data['woosb_ids']         = $ids;
+                $data['woosb_ids']         = $this->helper->clean_ids( $ids );
             }
 
             if ( $parent_id = $item->get_meta( '_woosb_parent_id' ) ) {

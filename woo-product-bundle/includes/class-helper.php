@@ -619,26 +619,219 @@ if ( ! class_exists( 'WPCleverWoosb_Helper' ) ) {
 		}
 
 		/**
-		 * Clean variation attributes, only scalar values are allowed.
+		 * Repeatedly rawurldecode a string until no percent-encoded sequences remain,
+		 * then validate UTF-8 so multi-encoded payloads cannot hide dangerous characters.
 		 */
-		protected static function clean_ids_attrs( $attrs ) {
+		protected static function rawurldecode_deep( string $str ): string {
+			for ( $i = 0; $i < 10; $i ++ ) {
+				$decoded = rawurldecode( $str );
+
+				if ( $decoded === $str ) {
+					break;
+				}
+
+				$str = $decoded;
+			}
+
+			return function_exists( 'wp_check_invalid_utf8' ) ? wp_check_invalid_utf8( $str ) : $str;
+		}
+
+		/**
+		 * Build a request-cached map of legitimate variation attribute keys for a product (or its parent variable product).
+		 * Returns an empty array when the product does not exist or is not a variable/variation product (e.g. simple product).
+		 *
+		 * @param int $product_id Product or variation ID.
+		 *
+		 * @return array<string, array{clean: string, wc: string}>
+		 */
+		protected static function get_valid_variation_attribute_keys( int $product_id ): array {
+			static $cache = [];
+
+			if ( $product_id <= 0 || ! function_exists( 'wc_get_product' ) ) {
+				return [];
+			}
+
+			if ( isset( $cache[ $product_id ] ) ) {
+				return $cache[ $product_id ];
+			}
+
+			$product = wc_get_product( $product_id );
+
+			if ( ! $product ) {
+				return $cache[ $product_id ] = [];
+			}
+
+			if ( $product->is_type( 'variation' ) ) {
+				$parent = wc_get_product( $product->get_parent_id() );
+			} elseif ( $product->is_type( 'variable' ) ) {
+				$parent = $product;
+			} else {
+				return $cache[ $product_id ] = [];
+			}
+
+			if ( ! $parent || ! is_callable( [ $parent, 'get_attributes' ] ) ) {
+				return $cache[ $product_id ] = [];
+			}
+
+			$keys = [];
+
+			foreach ( (array) $parent->get_attributes() as $attribute ) {
+				$is_variation = is_object( $attribute ) && is_callable( [ $attribute, 'get_variation' ] )
+					? (bool) $attribute->get_variation()
+					: ! empty( $attribute['is_variation'] );
+
+				if ( ! $is_variation ) {
+					continue;
+				}
+
+				$attr_name = is_object( $attribute ) && is_callable( [ $attribute, 'get_name' ] )
+					? (string) $attribute->get_name()
+					: (string) ( $attribute['name'] ?? '' );
+
+				if ( $attr_name === '' ) {
+					continue;
+				}
+
+				$wc_key    = 'attribute_' . sanitize_title( $attr_name );
+				$decoded   = self::rawurldecode_deep( $wc_key );
+				$clean_key = preg_replace( '/[^\p{L}\p{N}_\-]/u', '', $decoded );
+
+				if ( $clean_key === null || $clean_key === '' || $clean_key === 'attribute_' ) {
+					continue;
+				}
+
+				$lookup = function_exists( 'mb_strtolower' ) ? mb_strtolower( $clean_key, 'UTF-8' ) : strtolower( $clean_key );
+
+				$keys[ $lookup ] = [
+					'clean' => $clean_key,
+					'wc'    => $wc_key,
+				];
+			}
+
+			return $cache[ $product_id ] = $keys;
+		}
+
+		/**
+		 * Check whether an attribute key matches a registered global WooCommerce product attribute taxonomy (attribute_pa_*).
+		 */
+		protected static function is_registered_product_attribute_key( string $clean_name ): bool {
+			if ( ! preg_match( '/^attribute_[A-Za-z0-9_\-]+$/', $clean_name ) ) {
+				return false;
+			}
+
+			$attr_slug = strtolower( substr( $clean_name, 10 ) );
+
+			if ( function_exists( 'taxonomy_is_product_attribute' ) && taxonomy_is_product_attribute( $attr_slug ) ) {
+				return taxonomy_exists( $attr_slug );
+			}
+
+			return false;
+		}
+
+		/**
+		 * Clean variation attributes:
+		 * - Fully rawurldecodes keys before applying a strict character whitelist without '%'.
+		 * - Rejects any attribute key that does not match a legitimate WooCommerce variation attribute.
+		 * - Only scalar values are allowed.
+		 *
+		 * @param mixed $attrs      Raw attributes map.
+		 * @param int   $product_id Optional product or variation ID to validate per-product variation attributes against.
+		 *
+		 * @return array<string, string>
+		 */
+		public static function clean_ids_attrs( $attrs, $product_id = 0 ) {
 			$clean = [];
 
-			if ( ! is_array( $attrs ) ) {
+			if ( ! is_array( $attrs ) || empty( $attrs ) ) {
+				return $clean;
+			}
+
+			$product_id         = absint( $product_id );
+			$valid_product_keys = ( $product_id > 0 && function_exists( 'wc_get_product' ) )
+				? self::get_valid_variation_attribute_keys( $product_id )
+				: null;
+
+			// Non-variable / non-existent product cannot carry variation attributes
+			if ( is_array( $valid_product_keys ) && empty( $valid_product_keys ) ) {
 				return $clean;
 			}
 
 			foreach ( $attrs as $name => $value ) {
-				$name = preg_replace( '/[^\p{L}\p{N}_\-%]/u', '', (string) $name );
-
-				if ( $name === '' || ! is_scalar( $value ) ) {
+				if ( ! is_string( $name ) || ! is_scalar( $value ) ) {
 					continue;
 				}
 
-				$clean[ $name ] = sanitize_text_field( (string) $value );
+				// Canonicalize key by decoding all percent-encoding layers first, then disallow '%' completely
+				$decoded_name = self::rawurldecode_deep( $name );
+
+				if ( $decoded_name === '' || str_contains( $decoded_name, '%' ) ) {
+					continue;
+				}
+
+				$clean_name = preg_replace( '/[^\p{L}\p{N}_\-]/u', '', $decoded_name );
+
+				if ( $clean_name === null || $clean_name === '' || ! str_starts_with( $clean_name, 'attribute_' ) ) {
+					continue;
+				}
+
+				if ( substr( $clean_name, 10 ) === '' ) {
+					continue;
+				}
+
+				if ( is_array( $valid_product_keys ) ) {
+					$lookup = function_exists( 'mb_strtolower' ) ? mb_strtolower( $clean_name, 'UTF-8' ) : strtolower( $clean_name );
+
+					if ( ! isset( $valid_product_keys[ $lookup ] ) ) {
+						continue;
+					}
+
+					$final_key = $valid_product_keys[ $lookup ]['clean'];
+				} else {
+					if ( ! self::is_registered_product_attribute_key( $clean_name ) ) {
+						continue;
+					}
+
+					$final_key = strtolower( $clean_name );
+				}
+
+				$clean[ $final_key ] = sanitize_text_field( self::rawurldecode_deep( (string) $value ) );
 			}
 
 			return $clean;
+		}
+
+		/**
+		 * Filter and canonicalize variation attributes for a WC_Product_Variation before passing to WC_Cart::add_to_cart().
+		 * Non-variation products always receive an empty array.
+		 *
+		 * @param mixed $attrs   Candidate attributes map.
+		 * @param mixed $product Bundled product instance.
+		 *
+		 * @return array<string, string>
+		 */
+		public static function sanitize_variation_attributes( $attrs, $product ): array {
+			if ( ! ( $product instanceof WC_Product_Variation ) ) {
+				return [];
+			}
+
+			$valid_keys = self::get_valid_variation_attribute_keys( $product->get_id() );
+
+			if ( empty( $valid_keys ) || ! is_array( $attrs ) || empty( $attrs ) ) {
+				return [];
+			}
+
+			$cleaned   = self::clean_ids_attrs( $attrs, $product->get_id() );
+			$variation = [];
+
+			foreach ( $cleaned as $clean_key => $value ) {
+				$lookup = function_exists( 'mb_strtolower' ) ? mb_strtolower( $clean_key, 'UTF-8' ) : strtolower( $clean_key );
+
+				if ( isset( $valid_keys[ $lookup ] ) ) {
+					$variation[ $valid_keys[ $lookup ]['wc'] ] = $value;
+				}
+			}
+
+			return $variation;
 		}
 
 		/**
@@ -654,11 +847,13 @@ if ( ! class_exists( 'WPCleverWoosb_Helper' ) ) {
 					continue;
 				}
 
-				$data = explode( '/', $raw );
-				$id   = rawurldecode( $data[0] );
+				$data       = explode( '/', $raw );
+				$id         = rawurldecode( $data[0] );
+				$product_id = 0;
 
 				if ( ctype_digit( $id ) ) {
-					$id = (string) absint( $id );
+					$product_id = absint( $id );
+					$id         = (string) $product_id;
 
 					if ( $id === '0' ) {
 						continue;
@@ -669,6 +864,10 @@ if ( ! class_exists( 'WPCleverWoosb_Helper' ) ) {
 
 					if ( $id === '' || is_numeric( $id ) ) {
 						continue;
+					}
+
+					if ( function_exists( 'wc_get_product_id_by_sku' ) ) {
+						$product_id = (int) wc_get_product_id_by_sku( ltrim( $id, 'sku-' ) );
 					}
 
 					$id = rawurlencode( $id );
@@ -692,7 +891,7 @@ if ( ! class_exists( 'WPCleverWoosb_Helper' ) ) {
 				$attrs = '';
 
 				if ( ! empty( $data[3] ) ) {
-					$attrs = self::clean_ids_attrs( json_decode( rawurldecode( $data[3] ), true ) );
+					$attrs = self::clean_ids_attrs( json_decode( rawurldecode( $data[3] ), true ), $product_id );
 					$attrs = ! empty( $attrs ) ? rawurlencode( wp_json_encode( $attrs ) ) : '';
 				}
 
@@ -713,8 +912,13 @@ if ( ! class_exists( 'WPCleverWoosb_Helper' ) ) {
 					continue;
 				}
 
-				$key       = is_int( $key ) ? $key : preg_replace( '/[^A-Za-z0-9_\-]/', '', (string) $key );
-				$clean_row = [];
+				$key            = is_int( $key ) ? $key : preg_replace( '/[^A-Za-z0-9_\-]/', '', (string) $key );
+				$clean_row      = [];
+				$row_product_id = isset( $item['id'] ) && is_scalar( $item['id'] ) ? absint( $item['id'] ) : 0;
+
+				if ( ! $row_product_id && ! empty( $item['sku'] ) && is_scalar( $item['sku'] ) && function_exists( 'wc_get_product_id_by_sku' ) ) {
+					$row_product_id = (int) wc_get_product_id_by_sku( self::clean_ids_sku( $item['sku'] ) );
+				}
 
 				foreach ( $item as $field => $value ) {
 					$field = preg_replace( '/[^A-Za-z0-9_\-]/', '', (string) $field );
@@ -734,7 +938,7 @@ if ( ! class_exists( 'WPCleverWoosb_Helper' ) ) {
 							$clean_row[ $field ] = ( $value === '' || $value === null ) ? '' : self::clean_ids_number( $value );
 							break;
 						case 'attrs':
-							$clean_row['attrs'] = self::clean_ids_attrs( $value );
+							$clean_row['attrs'] = self::clean_ids_attrs( $value, $row_product_id );
 							break;
 						default:
 							if ( $field !== '' ) {
@@ -1123,6 +1327,8 @@ if ( ! class_exists( 'WPCleverWoosb_Helper' ) ) {
 							$item['id'] = $new_id;
 						}
 					}
+
+					$item['attrs'] = self::clean_ids_attrs( $item['attrs'], (int) $item['id'] );
 
 					if ( ! isset( $item['min'] ) ) {
 						$item['min'] = $meta_cache['min'];

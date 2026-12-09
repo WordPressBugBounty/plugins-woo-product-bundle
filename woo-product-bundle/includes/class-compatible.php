@@ -80,6 +80,34 @@ if ( ! class_exists( 'WPCleverWoosb_Compatible' ) ) {
 			add_action( 'woosb_before_add_to_cart_items', [ $this, 'clear_extra_options_before_add_child' ], 10, 4 );
 			add_action( 'woosb_after_add_to_cart_items', [ $this, 'restore_extra_options_after_add_child' ], 10, 4 );
 			add_filter( 'woocommerce_add_cart_item_data', [ $this, 'remove_child_extra_options_data' ], 9999, 2 );
+
+			/*
+			 * Google for WooCommerce (Google Listings & Ads)
+			 * https://wordpress.org/plugins/google-listings-and-ads/
+			 */
+
+			if ( defined( 'WC_GLA_VERSION' ) && apply_filters( 'woosb_gla_filters', true ) ) {
+				add_filter( 'woocommerce_gla_supported_product_types', [ $this, 'gla_add_woosb_type' ] );
+				add_filter( 'woocommerce_gla_attribute_hidden_product_types_isBundle', [ $this, 'gla_add_woosb_type' ] );
+				add_filter( 'woocommerce_gla_product_attribute_values', [ $this, 'gla_product_attribute_values' ], 10, 2 );
+				add_filter( 'woocommerce_gla_product_attribute_value_price', [ $this, 'gla_calculate_price' ], 10, 3 );
+				add_filter( 'woocommerce_gla_product_attribute_value_sale_price', [ $this, 'gla_calculate_sale_price' ], 10, 3 );
+				add_filter( 'woocommerce_gla_product_property_value_is_virtual', [ $this, 'gla_is_virtual_bundle' ], 10, 2 );
+				$this->gla_init_attribute_types();
+			}
+
+			/*
+			 * Meta for WooCommerce (Facebook for WooCommerce)
+			 * https://wordpress.org/plugins/facebook-for-woocommerce/
+			 */
+
+			if ( ( class_exists( 'WC_Facebook_Loader' ) || function_exists( 'facebook_for_woocommerce' ) ) && apply_filters( 'woosb_fb_filters', true ) ) {
+				add_filter( 'woocommerce_product_data_tabs', [ $this, 'fb_product_data_tab' ], 20 );
+				add_filter( 'wc_facebook_product_price', [ $this, 'fb_calculate_price' ], 10, 3 );
+				add_filter( 'facebook_for_woocommerce_integration_prepare_product', [ $this, 'fb_prepare_product' ], 10, 2 );
+				add_action( 'wc_facebook_async_sync', [ $this, 'fb_async_product_save' ], 20 );
+				add_action( 'woocommerce_process_product_meta', [ $this, 'fb_sync_product_on_save' ], 50 );
+			}
 		}
 
 		function wpcap_added_to_order( $item_id, $order, $parsed_data ) {
@@ -857,6 +885,581 @@ if ( ! class_exists( 'WPCleverWoosb_Compatible' ) ) {
 			}
 
 			return $cart_item_data;
+		}
+
+		/*
+		 * Google for WooCommerce (Google Listings & Ads)
+		 * https://wordpress.org/plugins/google-listings-and-ads/
+		 */
+
+		/**
+		 * Add 'woosb' to Google for WooCommerce product type lists.
+		 *
+		 * @param array $types Product types.
+		 *
+		 * @return array
+		 */
+		function gla_add_woosb_type( $types ) {
+			if ( is_array( $types ) && ! in_array( 'woosb', $types, true ) ) {
+				$types[] = 'woosb';
+			}
+
+			return $types;
+		}
+
+		/**
+		 * Register applicable Google attributes for 'woosb' products
+		 * (every attribute applicable to 'simple' products also applies to 'woosb').
+		 */
+		function gla_init_attribute_types() {
+			$attribute_manager = '\Automattic\WooCommerce\GoogleListingsAndAds\Product\Attributes\AttributeManager';
+
+			if ( ! class_exists( $attribute_manager ) || ! is_callable( [ $attribute_manager, 'get_available_attribute_types' ] ) ) {
+				return;
+			}
+
+			foreach ( $attribute_manager::get_available_attribute_types() as $attribute_type ) {
+				if ( ! is_callable( [ $attribute_type, 'get_id' ] ) || ! is_callable( [ $attribute_type, 'get_applicable_product_types' ] ) ) {
+					continue;
+				}
+
+				$attribute_id     = call_user_func( [ $attribute_type, 'get_id' ] );
+				$applicable_types = call_user_func( [ $attribute_type, 'get_applicable_product_types' ] );
+
+				if ( ! is_array( $applicable_types ) || ! in_array( 'simple', $applicable_types, true ) ) {
+					continue;
+				}
+
+				add_filter( "woocommerce_gla_attribute_applicable_product_types_{$attribute_id}", [ $this, 'gla_add_woosb_type' ] );
+			}
+		}
+
+		/**
+		 * Automatically mark 'woosb' products as bundles in Google Merchant Center.
+		 *
+		 * @param array      $attributes Override attribute values.
+		 * @param WC_Product $product    WooCommerce product.
+		 *
+		 * @return array
+		 */
+		function gla_product_attribute_values( $attributes, $product ) {
+			if ( is_array( $attributes ) && $product instanceof WC_Product_Woosb ) {
+				$attributes['isBundle'] = true;
+			}
+
+			return $attributes;
+		}
+
+		/**
+		 * Calculate the regular/active price of a 'woosb' product for Google for WooCommerce.
+		 *
+		 * @param float      $price        Calculated price of the product.
+		 * @param WC_Product $product      WooCommerce product.
+		 * @param bool       $tax_excluded Whether tax is excluded from product price.
+		 *
+		 * @return float
+		 */
+		function gla_calculate_price( $price, $product, $tax_excluded ) {
+			if ( ! $product instanceof WC_Product_Woosb || $product->is_fixed_price() ) {
+				return (float) $price;
+			}
+
+			$prices = $this->calculate_bundle_prices( $product, (bool) $tax_excluded );
+
+			if ( null === $prices ) {
+				return (float) $price;
+			}
+
+			// If Google for WooCommerce will not emit a salePrice (no bundle-level discount),
+			// submit the actual active bundle price so it matches the landing page when bundled items are on sale.
+			$raw_regular    = $product->get_regular_price();
+			$raw_sale       = $product->get_sale_price();
+			$raw_active     = $product->get_price();
+			$will_emit_sale = ( '' !== $raw_sale ) || ( '' !== $raw_active && '' !== $raw_regular && (float) $raw_active < (float) $raw_regular );
+
+			return $will_emit_sale ? $prices['regular_price'] : $prices['price'];
+		}
+
+		/**
+		 * Calculate the sale price of a 'woosb' product for Google for WooCommerce.
+		 *
+		 * @param float      $sale_price   Calculated sale price of the product.
+		 * @param WC_Product $product      WooCommerce product.
+		 * @param bool       $tax_excluded Whether tax is excluded from product price.
+		 *
+		 * @return float
+		 */
+		function gla_calculate_sale_price( $sale_price, $product, $tax_excluded ) {
+			if ( ! $product instanceof WC_Product_Woosb || $product->is_fixed_price() ) {
+				return (float) $sale_price;
+			}
+
+			$prices = $this->calculate_bundle_prices( $product, (bool) $tax_excluded );
+
+			if ( null === $prices ) {
+				return (float) $sale_price;
+			}
+
+			if ( $prices['price'] < $prices['regular_price'] ) {
+				return $prices['price'];
+			}
+
+			return (float) $sale_price;
+		}
+
+		/**
+		 * Adapt the `is_virtual` property for 'woosb' products when shipping is calculated per item.
+		 *
+		 * @param bool       $is_virtual Whether the product is virtual.
+		 * @param WC_Product $product    WooCommerce product.
+		 *
+		 * @return bool
+		 */
+		function gla_is_virtual_bundle( $is_virtual, $product ) {
+			if ( ! $product instanceof WC_Product_Woosb ) {
+				return (bool) $is_virtual;
+			}
+
+			if ( $product->get_meta( 'woosb_shipping_fee' ) === 'whole' ) {
+				return (bool) $is_virtual;
+			}
+
+			$items = $product->get_items();
+
+			if ( empty( $items ) ) {
+				return (bool) $is_virtual;
+			}
+
+			$has_item = false;
+
+			foreach ( $items as $item ) {
+				if ( empty( $item['id'] ) ) {
+					continue;
+				}
+
+				$_product = wc_get_product( $item['id'] );
+
+				if ( ! $_product || $_product->is_type( 'woosb' ) ) {
+					continue;
+				}
+
+				$has_item = true;
+
+				if ( ! $_product->is_virtual() ) {
+					return false;
+				}
+			}
+
+			return $has_item ? true : (bool) $is_virtual;
+		}
+
+		/*
+		 * Meta for WooCommerce (Facebook for WooCommerce)
+		 * https://wordpress.org/plugins/facebook-for-woocommerce/
+		 */
+
+		/**
+		 * Show the Facebook product data tab for 'woosb' products.
+		 *
+		 * @param array $tabs WooCommerce product data tabs.
+		 *
+		 * @return array
+		 */
+		function fb_product_data_tab( $tabs ) {
+			if ( is_array( $tabs ) && isset( $tabs['fb_commerce_tab'] ) ) {
+				$classes = isset( $tabs['fb_commerce_tab']['class'] ) ? (array) $tabs['fb_commerce_tab']['class'] : [];
+
+				if ( ! in_array( 'show_if_woosb', $classes, true ) ) {
+					$classes[]                        = 'show_if_woosb';
+					$tabs['fb_commerce_tab']['class'] = $classes;
+				}
+			}
+
+			return $tabs;
+		}
+
+		/**
+		 * Calculate the product price (in cents) of an auto-priced 'woosb' product for Meta/Facebook sync.
+		 *
+		 * @param int        $price          Product price in cents.
+		 * @param float      $facebook_price User-defined Facebook price.
+		 * @param WC_Product $product        WooCommerce product.
+		 *
+		 * @return int
+		 */
+		function fb_calculate_price( $price, $facebook_price, $product ) {
+			if ( ! $product instanceof WC_Product_Woosb || $product->is_fixed_price() ) {
+				return (int) $price;
+			}
+
+			// Respect user-defined Facebook price override when set.
+			$meta_fb_price = class_exists( 'WC_Facebook_Product' )
+				? $product->get_meta( WC_Facebook_Product::FB_PRODUCT_PRICE )
+				: '';
+
+			if ( is_numeric( $meta_fb_price ) ) {
+				return (int) $price;
+			}
+
+			$tax_excluded = get_option( 'woocommerce_tax_display_shop' ) !== 'incl';
+			$prices       = $this->calculate_bundle_prices( $product, $tax_excluded );
+
+			if ( null === $prices ) {
+				return (int) $price;
+			}
+
+			return (int) round( $prices['regular_price'] * 100 );
+		}
+
+		/**
+		 * Adjust prepared product price and sale_price for auto-priced 'woosb' products
+		 * across all Meta/Facebook sync payloads (items_batch, normal API, and catalog feed).
+		 *
+		 * @param array $product_data Prepared product data.
+		 * @param int   $product_id   WooCommerce product ID.
+		 *
+		 * @return array
+		 */
+		function fb_prepare_product( $product_data, $product_id ) {
+			if ( ! is_array( $product_data ) ) {
+				return $product_data;
+			}
+
+			$product = wc_get_product( $product_id );
+
+			if ( ! $product instanceof WC_Product_Woosb || $product->is_fixed_price() ) {
+				return $product_data;
+			}
+
+			// Respect user-defined Facebook price override when set.
+			$meta_fb_price = class_exists( 'WC_Facebook_Product' )
+				? $product->get_meta( WC_Facebook_Product::FB_PRODUCT_PRICE )
+				: '';
+
+			if ( is_numeric( $meta_fb_price ) ) {
+				return $product_data;
+			}
+
+			$tax_excluded = get_option( 'woocommerce_tax_display_shop' ) !== 'incl';
+			$prices       = $this->calculate_bundle_prices( $product, $tax_excluded );
+
+			if ( null === $prices ) {
+				return $product_data;
+			}
+
+			$regular_cents = (int) round( $prices['regular_price'] * 100 );
+			$sale_cents    = (int) round( $prices['price'] * 100 );
+
+			// Meta requires sale_price to be strictly lower than price.
+			if ( $sale_cents <= 0 || $sale_cents >= $regular_cents ) {
+				$sale_cents = 0;
+			}
+
+			// ITEMS_BATCH payloads include 'sale_price_effective_date' and format prices as "{amount} {currency}".
+			if ( array_key_exists( 'sale_price_effective_date', $product_data ) ) {
+				$currency                   = get_woocommerce_currency();
+				$product_data['price']      = ( $regular_cents / 100.0 ) . ' ' . $currency;
+				$product_data['sale_price'] = $sale_cents > 0 ? ( ( $sale_cents / 100.0 ) . ' ' . $currency ) : '';
+
+				if ( $sale_cents <= 0 ) {
+					$product_data['sale_price_effective_date'] = '';
+				}
+			} else {
+				$product_data['price']      = $regular_cents;
+				$product_data['sale_price'] = $sale_cents;
+
+				if ( $sale_cents <= 0 ) {
+					$product_data['sale_price_start_date'] = '';
+					$product_data['sale_price_end_date']   = '';
+				} else {
+					$product_data['sale_price_start_date'] = $product_data['sale_price_start_date'] ?? '';
+					$product_data['sale_price_end_date']   = $product_data['sale_price_end_date'] ?? '';
+				}
+			}
+
+			return $product_data;
+		}
+
+		/**
+		 * Trigger Meta/Facebook catalog sync for 'woosb' products after async product save completes.
+		 *
+		 * @param string $transient_key Async sync transient key.
+		 */
+		function fb_async_product_save( $transient_key ) {
+			if ( ! is_string( $transient_key ) || ! preg_match( '/^fb_sync_data_(\d+)_/', $transient_key, $matches ) ) {
+				return;
+			}
+
+			$this->fb_handle_woosb_product_save( (int) $matches[1] );
+		}
+
+		/**
+		 * Fallback sync trigger for 'woosb' products when Meta/Facebook runs product save synchronously
+		 * (e.g. cron scheduling failed or older plugin version without async sync).
+		 *
+		 * @param int $product_id WooCommerce product ID.
+		 */
+		function fb_sync_product_on_save( $product_id ) {
+			$product_id = (int) $product_id;
+
+			if ( ! $product_id ) {
+				return;
+			}
+
+			// Skip when an async sync cron event is queued for this product; fb_async_product_save() will handle it.
+			if ( $this->fb_has_scheduled_async_sync( $product_id ) ) {
+				return;
+			}
+
+			$this->fb_handle_woosb_product_save( $product_id );
+		}
+
+		/**
+		 * Check whether a `wc_facebook_async_sync` cron event is queued for the given product ID.
+		 *
+		 * @param int $product_id WooCommerce product ID.
+		 *
+		 * @return bool
+		 */
+		protected function fb_has_scheduled_async_sync( $product_id ) {
+			if ( ! has_action( 'wc_facebook_async_sync' ) || ! function_exists( '_get_cron_array' ) ) {
+				return false;
+			}
+
+			$crons = _get_cron_array();
+
+			if ( ! is_array( $crons ) ) {
+				return false;
+			}
+
+			$prefix = 'fb_sync_data_' . $product_id . '_';
+
+			foreach ( $crons as $hooks ) {
+				if ( empty( $hooks['wc_facebook_async_sync'] ) || ! is_array( $hooks['wc_facebook_async_sync'] ) ) {
+					continue;
+				}
+
+				foreach ( $hooks['wc_facebook_async_sync'] as $event ) {
+					if ( ! empty( $event['args'][0] ) && is_string( $event['args'][0] ) && strpos( $event['args'][0], $prefix ) === 0 ) {
+						return true;
+					}
+				}
+			}
+
+			return false;
+		}
+
+		/**
+		 * Publish or remove a 'woosb' product in Meta/Facebook catalog after on_product_save(),
+		 * since on_product_save() and delete_fb_product() skip unknown product types.
+		 *
+		 * @param int $product_id WooCommerce product ID.
+		 */
+		protected function fb_handle_woosb_product_save( $product_id ) {
+			if ( ! $product_id || ! function_exists( 'facebook_for_woocommerce' ) ) {
+				return;
+			}
+
+			$product = wc_get_product( $product_id );
+
+			if ( ! $product instanceof WC_Product_Woosb ) {
+				return;
+			}
+
+			$plugin      = facebook_for_woocommerce();
+			$integration = is_callable( [ $plugin, 'get_integration' ] ) ? $plugin->get_integration() : null;
+
+			if ( ! $integration || ! $integration->is_configured() || ! $integration->get_product_catalog_id() ) {
+				return;
+			}
+
+			$products_class = '\WooCommerce\Facebook\Products';
+
+			if ( class_exists( $products_class ) && $products_class::is_sync_enabled_for_product( $product ) ) {
+				if ( is_callable( [ $integration, 'on_product_publish' ] ) ) {
+					$integration->on_product_publish( $product_id );
+				}
+			} elseif ( class_exists( 'WC_Facebook_Product' ) && class_exists( 'WC_Facebookcommerce_Utils' ) && is_callable( [ $plugin, 'get_products_sync_handler' ] ) ) {
+				$remove_key = WC_Facebook_Product::FB_REMOVE_FROM_SYNC;
+				// phpcs:ignore WordPress.Security.NonceVerification.Missing
+				$removed_raw = isset( $_POST[ $remove_key ] ) ? sanitize_text_field( wp_unslash( $_POST[ $remove_key ] ) ) : '';
+				$removed_ids = $removed_raw ? array_map( 'absint', explode( ',', $removed_raw ) ) : [];
+
+				if ( in_array( $product_id, $removed_ids, true ) ) {
+					$retailer_id = WC_Facebookcommerce_Utils::get_fb_retailer_id( $product );
+					$plugin->get_products_sync_handler()->delete_products( [ $retailer_id ] );
+				}
+			}
+		}
+
+		/**
+		 * Calculate auto-priced bundle regular and active prices respecting per-item tax classes,
+		 * optional item minimum quantities, unpurchasable exclusions, and bundle discounts.
+		 * Shared by Google for WooCommerce and Meta/Facebook for WooCommerce integrations.
+		 *
+		 * @param WC_Product_Woosb $product      Bundle product.
+		 * @param bool             $tax_excluded Whether tax is excluded.
+		 *
+		 * @return array{regular_price: float, price: float}|null
+		 */
+		protected function calculate_bundle_prices( $product, $tax_excluded ) {
+			$items = $product->get_items();
+
+			if ( empty( $items ) ) {
+				return null;
+			}
+
+			$exclude_unpurchasable = $product->exclude_unpurchasable();
+			$discount_amount       = (float) $product->get_discount_amount();
+			$discount_percentage   = (float) $product->get_discount_percentage();
+			$round_discount        = $discount_percentage > 0 && $discount_amount <= 0 && WPCleverWoosb_Helper::is_round_discount();
+			$has_optional          = $product->has_optional();
+			$use_min_qty           = $has_optional && apply_filters( 'woosb_get_price_from_min_qty', true );
+
+			$regular_total     = 0.0;
+			$total_qty         = 0.0;
+			$taxed_lines       = [];
+			$display_lines     = [];
+			$cheapest_optional = null;
+			$has_valid_item    = false;
+
+			foreach ( $items as $key => $item ) {
+				if ( empty( $item['id'] ) ) {
+					continue;
+				}
+
+				$_product = wc_get_product( $item['id'] );
+
+				if ( ! $_product || $_product->is_type( 'woosb' ) ) {
+					continue;
+				}
+
+				$_unpurchasable = ! $this->helper->is_purchasable( $_product, 'price' ) || ! $_product->is_in_stock() || ! $_product->has_enough_stock( $item['qty'] );
+
+				if ( $exclude_unpurchasable && $_unpurchasable ) {
+					continue;
+				}
+
+				$has_valid_item = true;
+				$_regular_raw   = $_product->is_type( 'variable' )
+					? (float) $_product->get_variation_regular_price( 'min' )
+					: (float) $_product->get_regular_price();
+				$_active_raw    = (float) $this->helper->get_price( $_product, 'min' );
+
+				if ( $_regular_raw < $_active_raw ) {
+					$_regular_raw = $_active_raw;
+				}
+
+				$_discounted_raw = $_active_raw;
+
+				if ( $discount_percentage && ! $round_discount ) {
+					$_discounted_raw = (float) $this->helper->get_discounted_price( $_product, $_active_raw, $discount_percentage, ! $tax_excluded );
+				}
+
+				$_discounted_raw = (float) apply_filters( 'woosb_item_price_add_to_cart', $_discounted_raw, $_product );
+
+				if ( $has_optional && ! empty( $item['optional'] ) && ! $_unpurchasable ) {
+					$_unit_taxed = $this->get_taxed_price( $_product, $_discounted_raw, 1, $tax_excluded );
+
+					if ( null === $cheapest_optional || $_unit_taxed < $cheapest_optional['unit_taxed'] ) {
+						$cheapest_optional = [
+							'product'        => $_product,
+							'regular_raw'    => $_regular_raw,
+							'discounted_raw' => $_discounted_raw,
+							'unit_taxed'     => $_unit_taxed,
+						];
+					}
+				}
+
+				$_qty = ( $use_min_qty && ! empty( $item['optional'] ) )
+					? ( ! empty( $item['min'] ) ? (float) $item['min'] : 0.0 )
+					: (float) $item['qty'];
+
+				$total_qty += $_qty;
+
+				if ( $_qty <= 0 ) {
+					continue;
+				}
+
+				$regular_total         += $this->get_taxed_price( $_product, $_regular_raw, $_qty, $tax_excluded );
+				$taxed_lines[ $key ]   = $this->get_taxed_price( $_product, $_discounted_raw, $_qty, $tax_excluded );
+				$display_lines[ $key ] = (float) wc_get_price_to_display( $_product, [
+					'price' => $_discounted_raw,
+					'qty'   => $_qty,
+				] );
+			}
+
+			if ( ! $has_valid_item ) {
+				return null;
+			}
+
+			// Account for whole-bundle minimum quantity when optional items are present.
+			if ( $has_optional && null !== $cheapest_optional ) {
+				$min_whole = (float) ( $product->get_meta( 'woosb_limit_whole_min' ) ?: 1 );
+
+				if ( $min_whole > $total_qty ) {
+					$shortfall                      = $min_whole - $total_qty;
+					$opt_product                    = $cheapest_optional['product'];
+					$regular_total                 += $this->get_taxed_price( $opt_product, $cheapest_optional['regular_raw'], $shortfall, $tax_excluded );
+					$taxed_lines['__min_whole__']   = $this->get_taxed_price( $opt_product, $cheapest_optional['discounted_raw'], $shortfall, $tax_excluded );
+					$display_lines['__min_whole__'] = (float) wc_get_price_to_display( $opt_product, [
+						'price' => $cheapest_optional['discounted_raw'],
+						'qty'   => $shortfall,
+					] );
+				}
+			}
+
+			if ( $round_discount ) {
+				$discount_amount = (float) WPCleverWoosb_Helper::round_discount( array_sum( $display_lines ) * $discount_percentage / 100 );
+			}
+
+			if ( $discount_amount > 0 ) {
+				// Fixed discount amount is entered in shop display tax mode; allocate proportionally
+				// and convert each line to the target feed tax mode ($tax_excluded).
+				$allocations = WPCleverWoosb_Helper::allocate_discount_proportionally( $discount_amount, $display_lines );
+				$sale_total  = 0.0;
+
+				foreach ( $taxed_lines as $key => $taxed_line ) {
+					$_display = $display_lines[ $key ] ?? 0.0;
+					$_alloc   = $allocations[ $key ] ?? 0.0;
+
+					if ( $taxed_line > 0 && $_display > 0 ) {
+						$sale_total += max( 0.0, $_display - $_alloc ) / ( $_display / $taxed_line );
+					} else {
+						$sale_total += max( 0.0, $taxed_line - $_alloc );
+					}
+				}
+
+				$sale_total = (float) $this->helper->round_price( $sale_total );
+			} else {
+				$sale_total = (float) array_sum( $taxed_lines );
+			}
+
+			return [
+				'regular_price' => (float) $this->helper->round_price( $regular_total ),
+				'price'         => (float) $this->helper->round_price( max( 0.0, $sale_total ) ),
+			];
+		}
+
+		/**
+		 * Get a bundled item's line price with or without tax.
+		 *
+		 * @param WC_Product $product      Bundled product.
+		 * @param float      $raw_price    Raw unit price.
+		 * @param float      $qty          Quantity.
+		 * @param bool       $tax_excluded Whether tax is excluded.
+		 *
+		 * @return float
+		 */
+		protected function get_taxed_price( $product, $raw_price, $qty, $tax_excluded ) {
+			$args = [
+				'price' => $raw_price,
+				'qty'   => $qty,
+			];
+
+			return $tax_excluded
+				? (float) wc_get_price_excluding_tax( $product, $args )
+				: (float) wc_get_price_including_tax( $product, $args );
 		}
 	}
 
